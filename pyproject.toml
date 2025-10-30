@@ -41,9 +41,10 @@ plot = ['matplotlib']
 orjson = ['orjson>=3.9.15']
 fuzz = ['rapidfuzz>=1.7.0']
 mqtt = ['paho-mqtt>=2.0.0']
+ray = ['ray>=2.50.1']
 interactive = ['dash', 'dash-bootstrap-components', 'plotly']
 deploy = ['agentlib[fmu,scipy,orjson,fuzz,mqtt]']  # for docker etc
-full = ['agentlib[fmu,scipy,plot,orjson,fuzz,mqtt,interactive]']
+full = ['agentlib[fmu,scipy,plot,orjson,fuzz,mqtt,interactive,ray]']
 
 [package.urls]
 homepage = "https://github.com/RWTH-EBC/AgentLib"

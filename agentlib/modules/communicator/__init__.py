@@ -24,4 +24,8 @@ MODULE_TYPES = {
         import_path="agentlib.modules.communicator.local_multiprocessing",
         class_name="MultiProcessingBroadcastClient",
     ),
+    "ray": ModuleImport(
+        import_path="agentlib.modules.communicator.ray",
+        class_name="RayCommunicator",
+    ),
 }

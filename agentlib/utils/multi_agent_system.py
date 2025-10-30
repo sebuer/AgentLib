@@ -23,7 +23,9 @@ from pydantic import (
 
 from agentlib.core import Agent, Environment
 from agentlib.core.agent import AgentConfig
+from agentlib.modules.communicator.ray import RayBroker, RayCommunicator
 from agentlib.utils.load_config import load_config
+from agentlib.utils.ray_broker import RayBrokerWrapper
 
 logger = logging.getLogger(__name__)
 
@@ -347,3 +349,88 @@ class MultiProcessingMAS(MAS):
             Dict[str, pd.DataFrame]: key is the agent_id, value the dataframe
         """
         return dict(self._results_dict)
+
+
+try:
+    import ray
+
+    @ray.remote
+    class RayAgent(Agent):
+        def __init__(self, *, config: Union[dict, FilePath], env: Union[dict, FilePath], log_level=logging.ERROR):
+            logging.basicConfig(level=log_level)
+            env = Environment(config=env)
+            super().__init__(config=config, env=env)
+            logger = logging.getLogger(__name__)
+            logger.info("INIT from self.id %s", self.id)
+
+        def set_broker(self, broker: RayBroker):
+            communicators = [m for m in self.modules if isinstance(m, RayCommunicator)]
+            if len(communicators) == 0:
+                raise ValueError("No RayCommunicator found in agent modules to register to broker.")
+            for comm in communicators:
+                comm.ray_register(ray_broker=broker)
+
+        def run_env(self, until: float):
+            self.env.run(until)
+
+        def terminate(self):
+            for mod in self.modules:
+                mod.terminate()
+
+except ImportError:
+    RayAgent = None
+
+
+class RayMAS(MAS):
+    """
+    Helper class to conveniently run multi-agent-systems on a ray cluster with ray communication.
+    """
+
+    env: Union[dict, FilePath] = Field(
+        default_factory=lambda: Environment(config={"rt": True}),
+        title="env",
+        description="The environment for the agents.",
+    )
+    cleanup: bool = Field(
+        default=False,
+        description="Whether agents should clean the results files after " "running.",
+    )
+
+    _ray_agents: Dict[str, RayAgent] = PrivateAttr(default={})
+    broker: RayBrokerWrapper = Field(default=None)
+    _results_dict: Dict[str, pd.DataFrame] = PrivateAttr(default={})
+
+    def __init__(self, broker: RayBrokerWrapper, **data) -> None:
+        super().__init__(**data)
+        import ray
+        if not ray.is_initialized():
+            raise ValueError(
+                "Ray is not initialized. Please initialize Ray before creating a RayMAS instance."
+            )
+        self.broker = broker
+
+    def run(self, until: float):
+        """Execute the multi-agent-system in parallel and terminate it after
+        run is finished"""
+        import ray
+
+        for i, agent_cfg in enumerate(self._agent_configs.values()):
+            agent = RayAgent.remote(config=agent_cfg,  env=self.env, log_level=logger.level)
+            agent.set_broker.remote(broker=self.broker.ray_broker)
+            self._ray_agents[agent_cfg.id] = agent
+
+        for agent in self._ray_agents.values():
+            agent.run_env.remote(until)
+
+        for a_id, agent in self._ray_agents.items():
+            self._results_dict[a_id] = ray.get(agent.get_results.remote(self.cleanup))
+            ray.get(agent.terminate.remote())
+            ray.kill(agent)
+
+    def get_results(self, cleanup) -> Dict[str, pd.DataFrame]:
+        """
+        Get all results of the agentLogger
+        Returns:
+            Dict[str, pd.DataFrame]: key is the agent_id, value the dataframe
+        """
+        return self._results_dict
